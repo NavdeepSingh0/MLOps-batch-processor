@@ -1,4 +1,4 @@
-# Task A — MLOps Batch Job 📈
+# Task-A MLOps Batch Job 
 
 ![Python](https://img.shields.io/badge/python-3.9+-blue.svg)
 ![Docker](https://img.shields.io/badge/docker-ready-blue.svg)
