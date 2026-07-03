@@ -1,4 +1,6 @@
 import yaml
+import time
+import numpy as np
 import pandas as pd
 from pathlib import Path
 
@@ -51,3 +53,60 @@ def validate_dataset(df: pd.DataFrame) -> None:
         raise ValidationError("Dataset contains no data rows.")
     if "close" not in df.columns:
         raise ValidationError("Dataset is missing the required 'close' column.")
+
+def calculate_rolling_mean(close: pd.Series, window: int) -> pd.Series:
+    return close.rolling(window=window).mean()
+
+def generate_signals(close: pd.Series, rolling_mean: pd.Series) -> pd.Series:
+    """
+    Generate signals where 1 indicates close > rolling_mean, else 0.
+    The first `window - 1` rows where rolling_mean is NaN will remain NaN.
+    """
+    signals = pd.Series(index=close.index, dtype=float)
+    valid_mask = rolling_mean.notna()
+    signals[valid_mask] = np.where(close[valid_mask] > rolling_mean[valid_mask], 1.0, 0.0)
+    return signals
+
+def compute_metrics(signals: pd.Series, start_time: float, config: dict) -> dict:
+    rows_processed = len(signals)
+    valid_signals = signals.dropna()
+    signal_rate = float(valid_signals.mean()) if not valid_signals.empty else 0.0
+    latency_ms = (time.time() - start_time) * 1000
+
+    return {
+        "version": config["version"],
+        "rows_processed": rows_processed,
+        "metric": "signal_rate",
+        "value": round(signal_rate, 4),
+        "latency_ms": round(latency_ms, 2),
+        "seed": config["seed"],
+        "status": "success"
+    }
+
+if __name__ == "__main__":
+    # Temporary test block for Phases 2, 3, and 4
+    try:
+        config_path = Path("config.yaml")
+        data_path = Path("data.csv")
+        
+        start_time = time.time()
+        
+        print("--- Testing Phase 2 (Config) ---")
+        config = load_configuration(config_path)
+        validate_configuration(config)
+        print(f"SUCCESS: Config loaded -> {config}")
+        
+        print("\n--- Testing Phase 3 (Data) ---")
+        df = load_dataset(data_path)
+        validate_dataset(df)
+        print(f"SUCCESS: Data loaded -> {len(df)} rows found. Head:\n{df.head(2)}")
+        
+        print("\n--- Testing Phase 4 (Core Logic) ---")
+        rolling_mean = calculate_rolling_mean(df["close"], config["window"])
+        signals = generate_signals(df["close"], rolling_mean)
+        metrics = compute_metrics(signals, start_time, config)
+        print("SUCCESS: Generated Metrics Dictionary:")
+        print(metrics)
+        
+    except ValidationError as e:
+        print(f"Validation Error: {e}")
