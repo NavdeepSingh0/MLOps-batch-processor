@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "rows_processed": 5,
+  "metric": "signal_rate",
+  "value": 0.6667,
+  "latency_ms": 7.78,
+  "seed": 42,
+  "status": "success"
+}

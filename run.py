@@ -2,11 +2,27 @@ import yaml
 import time
 import numpy as np
 import pandas as pd
+import json
+import logging
+import argparse
+import sys
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 class ValidationError(Exception):
     """Custom exception for all validation failures."""
     pass
+
+def configure_logging(log_file: Path) -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+        handlers=[
+            logging.FileHandler(log_file),
+            logging.StreamHandler(sys.stdout)
+        ]
+    )
 
 def load_configuration(config_path: Path) -> dict:
     try:
@@ -45,7 +61,6 @@ def load_dataset(input_path: Path) -> pd.DataFrame:
     except pd.errors.EmptyDataError:
         raise ValidationError("Dataset file is empty or unparsable.")
     except Exception as e:
-        # Catch any unexpected pandas parsing errors
         raise ValidationError(f"Failed to parse dataset CSV: {e}")
 
 def validate_dataset(df: pd.DataFrame) -> None:
@@ -83,30 +98,64 @@ def compute_metrics(signals: pd.Series, start_time: float, config: dict) -> dict
         "status": "success"
     }
 
-if __name__ == "__main__":
-    # Temporary test block for Phases 2, 3, and 4
+def write_metrics(metrics: dict, output_path: Path) -> None:
+    with open(output_path, "w") as f:
+        json.dump(metrics, f, indent=2)
+
+def main():
+    parser = argparse.ArgumentParser(description="MLOps Batch Job Task A")
+    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--log-file", type=Path, required=True, dest="log_file")
+    args = parser.parse_args()
+
+    configure_logging(args.log_file)
+    logger.info("Starting MLOps batch job")
+    start_time = time.time()
+    
+    config_version = "unknown"
+    
     try:
-        config_path = Path("config.yaml")
-        data_path = Path("data.csv")
-        
-        start_time = time.time()
-        
-        print("--- Testing Phase 2 (Config) ---")
-        config = load_configuration(config_path)
+        config = load_configuration(args.config)
+        config_version = config.get("version", "unknown")
         validate_configuration(config)
-        print(f"SUCCESS: Config loaded -> {config}")
+        logger.info(f"Loaded config: seed={config['seed']}, window={config['window']}")
         
-        print("\n--- Testing Phase 3 (Data) ---")
-        df = load_dataset(data_path)
+        df = load_dataset(args.input)
         validate_dataset(df)
-        print(f"SUCCESS: Data loaded -> {len(df)} rows found. Head:\n{df.head(2)}")
+        logger.info(f"Loaded {len(df)} rows from dataset")
         
-        print("\n--- Testing Phase 4 (Core Logic) ---")
         rolling_mean = calculate_rolling_mean(df["close"], config["window"])
         signals = generate_signals(df["close"], rolling_mean)
+        
         metrics = compute_metrics(signals, start_time, config)
-        print("SUCCESS: Generated Metrics Dictionary:")
-        print(metrics)
+        write_metrics(metrics, args.output)
+        
+        logger.info(f"Successfully processed {metrics['rows_processed']} rows with signal rate {metrics['value']}")
+        print(json.dumps(metrics, indent=2))
+        sys.exit(0)
         
     except ValidationError as e:
-        print(f"Validation Error: {e}")
+        logger.exception(f"Validation Error: {e}")
+        error_metrics = {
+            "version": config_version,
+            "status": "error",
+            "error_message": str(e)
+        }
+        write_metrics(error_metrics, args.output)
+        print(json.dumps(error_metrics, indent=2))
+        sys.exit(1)
+    except Exception as e:
+        logger.exception(f"Unexpected Error: {e}")
+        error_metrics = {
+            "version": config_version,
+            "status": "error",
+            "error_message": "An unexpected error occurred."
+        }
+        write_metrics(error_metrics, args.output)
+        print(json.dumps(error_metrics, indent=2))
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()
