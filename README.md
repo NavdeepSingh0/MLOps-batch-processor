@@ -1,58 +1,37 @@
-# Task-A MLOps Batch Job 
-
-![Python](https://img.shields.io/badge/python-3.9+-blue.svg)
-![Docker](https://img.shields.io/badge/docker-ready-blue.svg)
-![Pandas](https://img.shields.io/badge/pandas-data%20processing-150458.svg)
+# Task A: MLOps Batch Job
 
 ## Overview
-This repository contains a lightweight, self-contained batch processing job designed for MLOps environments. The script ingests historical stock closing prices, computes a rolling mean based on a configurable window, generates trading signals (`1` if close > rolling mean, else `0`), and finally calculates execution metrics. 
+This is a small, self-contained batch processing job for MLOps environments. It reads historical stock prices, calculates a rolling mean over a given window, and outputs trading signals (1 if close > rolling mean, otherwise 0). Finally, it writes out performance metrics.
 
-The primary design goal is **simplicity and robustness**: failing fast on bad inputs while always guaranteeing a structured JSON metric output.
-
----
+We kept things fairly simple here. The goal was just to get a robust script that fails cleanly on bad inputs and guarantees a structured JSON output, even when it crashes.
 
 ## Architecture
-- **Single-File Design:** The entire core pipeline lives in `run.py`. This avoids premature abstractions and keeps the footprint small.
-- **Vectorized Math:** Utilizes `pandas` and `numpy` for C-optimized time-series math, avoiding slow native Python `for` loops.
-- **Configuration-Driven:** Hardcoded values are eliminated. The script reads parameters (like `window` size and `seed`) from a strictly validated `config.yaml` file.
-- **Containerized Execution:** Packaged securely into a `python:3.9-slim` Docker image for absolute reproducibility.
+- **Single-File Setup:** Everything is in `run.py` to keep it easy to read and deploy.
+- **Pandas Math:** We use `pandas` for the time-series calculations so it runs quickly.
+- **Configuration:** We read settings like `window` and `seed` from `config.yaml` rather than hardcoding them.
+- **Docker:** It's packaged in a `python:3.9-slim` image so it runs exactly the same way everywhere.
 
 ## Execution Flow
-1. **CLI Parsing**: Standard `argparse` reads `--input`, `--config`, `--output`, and `--log-file`.
-2. **Logging Initialization**: Standard library logging is configured to stream to both `stdout` and the specified log file.
-3. **Boundary Validation**: 
-   - `config.yaml` is parsed and checked for required schemas.
-   - `data.csv` is parsed, checked for emptiness, and verified to contain the `close` column.
-4. **Core Math**: A rolling mean is calculated, and conditional signals are generated.
-5. **Metric Calculation**: The script calculates `latency_ms` and computes the average `signal_rate`.
-6. **Output Generation**: A strictly formatted JSON response is written to the output path and printed to `stdout`.
+1. We parse the CLI arguments (`--input`, `--config`, `--output`, `--log-file`).
+2. We set up basic Python logging to stream to both the console and the log file.
+3. We load and validate the YAML config and the CSV file. If anything is missing, we raise a custom `ValidationError`.
+4. We compute the rolling mean and signals.
+5. We calculate the `signal_rate` and execution time, and dump it to JSON.
 
 ## Validation
-This system employs a strict **Fail-Fast** validation pattern. 
-All inputs are validated *before* memory-intensive Pandas operations begin. We use a custom `ValidationError` to distinguish expected boundary failures (e.g., missing columns, empty files) from unexpected code crashes. 
+We try to catch errors early. The script validates inputs before doing any heavy Pandas math. If it hits an error (like an empty file), it catches our `ValidationError` and still writes out the `metrics.json` file with `"status": "error"`. This way, whatever pipeline is running this job won't hang waiting for a file that never gets created.
 
-Crucially, **any failure still produces the required `metrics.json` file** with `"status": "error"`, ensuring downstream MLOps pipelines do not hang waiting for a file that was never written.
-
-## Logging
-Logging relies entirely on the Python standard library. It avoids unhelpful spam (e.g., `Processing...`) and instead logs concrete state changes and metrics (e.g., `Loaded 10,000 rows`). Logs contain timestamps, log levels, and the module name to make debugging in production trivial.
-
-## Assumptions / Design Notes
-> [!NOTE]
-> **Handling the `NaN` edge case for rolling windows**
-> When calculating a rolling mean (e.g., with a window of 3), the first 2 rows inherently lack enough historical data to generate a valid average. Pandas correctly assigns these as `NaN`. 
-> 
-> **Decision:** Rather than dropping these rows (which would alter the `rows_processed` count) or filling them with `0` (which would generate mathematically false signals), this script intentionally skips signal generation for those specific rows, leaving their signals as `NaN`. When calculating the final `signal_rate` average, these `NaN` rows are automatically ignored. This results in a perfectly accurate `signal_rate` without sacrificing the true `rows_processed` count.
-
----
+## Design Notes: Handling NaNs
+When calculating a rolling mean (like a window of 3), the first 2 rows don't have enough history, so Pandas leaves them as `NaN`. Instead of dropping them (which messes up our `rows_processed` count) or filling them with zeros (which generates mathematically false signals), we just leave the signals for those rows as `NaN`. When we take the mean for our final `signal_rate`, Pandas automatically ignores the `NaN` rows. We get an accurate signal rate while preserving the true row count.
 
 ## How to Run (Local)
 
-1. Ensure you have Python 3.9+ installed.
-2. Install the required dependencies:
+1. Make sure Python 3.9+ is installed.
+2. Install dependencies:
 ```bash
 pip install -r requirements.txt
 ```
-3. Execute the batch job via the CLI:
+3. Run the script:
 ```bash
 python run.py \
   --input data.csv \
@@ -63,13 +42,11 @@ python run.py \
 
 ## How to Run (Docker)
 
-The provided Dockerfile handles all dependencies and executes the required CLI command automatically.
-
-1. Build the container image:
+1. Build the image:
 ```bash
 docker build -t mlops-task .
 ```
-2. Run the container:
+2. Run it:
 ```bash
 docker run --rm mlops-task
 ```
@@ -79,7 +56,7 @@ docker run --rm mlops-task
 ### `metrics.json` (Success)
 ```json
 {
-  "version": "1.0.0",
+  "version": "v1",
   "rows_processed": 5,
   "metric": "signal_rate",
   "value": 0.6667,
@@ -92,10 +69,8 @@ docker run --rm mlops-task
 ### `metrics.json` (Error)
 ```json
 {
-  "version": "1.0.0",
+  "version": "v1",
   "status": "error",
   "error_message": "Dataset is missing the required 'close' column."
 }
 ```
-
-*Note: `latency_ms` will vary depending on the host hardware, but `signal_rate` and `rows_processed` are strictly deterministic across runs.*
